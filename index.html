@@ -1,0 +1,211 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>GFC4 | Control de Acceso</title>
+<script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+<style>
+body {
+  margin: 0;
+  font-family: Arial, sans-serif;
+  background: #101114;
+  color: white;
+  text-align: center;
+}
+.container {
+  max-width: 500px;
+  margin: auto;
+  padding: 20px;
+}
+h1 { color: #ff3c3c; }
+input, button {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 14px;
+  margin: 8px 0;
+  border-radius: 8px;
+  font-size: 16px;
+}
+input {
+  border: 1px solid #444;
+  background: #222;
+  color: white;
+}
+button {
+  border: 0;
+  background: #e32636;
+  color: white;
+  font-weight: bold;
+  cursor: pointer;
+}
+#reader {
+  width: 100%;
+  margin-top: 15px;
+}
+#result {
+  padding: 18px;
+  margin-top: 18px;
+  border-radius: 10px;
+  font-size: 18px;
+  font-weight: bold;
+  word-break: break-word;
+}
+.small {
+  color: #aaa;
+  font-size: 13px;
+}
+</style>
+</head>
+<body>
+<div class="container">
+
+<h1>GFC4 CONTROL DE ACCESO</h1>
+<p>Geek Fans Convention 4</p>
+
+<input id="staff" placeholder="Nombre del staff">
+<input id="pin" type="password" placeholder="PIN de acceso">
+
+<button onclick="startScanner()">ACTIVAR CÁMARA</button>
+<button onclick="stopScanner()">DETENER CÁMARA</button>
+
+<div id="reader"></div>
+<div id="result"></div>
+
+<p class="small">Sistema de validación de entradas GFC4</p>
+
+</div>
+
+<script>
+const API_URL = "PEGA_AQUI_LA_URL_DE_TU_WEB_APP";
+
+let scanner = null;
+let scanning = false;
+let processing = false;
+
+function showResult(message, color) {
+  const box = document.getElementById("result");
+  box.innerText = message;
+  box.style.background = color;
+}
+
+async function startScanner() {
+  if (scanning) return;
+
+  if (!document.getElementById("staff").value.trim()) {
+    showResult("Escribe el nombre del staff.", "#8b6500");
+    return;
+  }
+
+  if (!document.getElementById("pin").value.trim()) {
+    showResult("Ingresa el PIN.", "#8b6500");
+    return;
+  }
+
+  if (typeof Html5Qrcode === "undefined") {
+    showResult("No se pudo cargar el lector QR.", "#8b0000");
+    return;
+  }
+
+  scanner = new Html5Qrcode("reader");
+
+  try {
+    scanning = true;
+
+    await scanner.start(
+      { facingMode: "environment" },
+      { fps: 10, qrbox: { width: 250, height: 250 } },
+      onScanSuccess,
+      () => {}
+    );
+
+    showResult("Cámara activa. Escanea una entrada.", "#174c27");
+
+  } catch (err) {
+    scanning = false;
+    showResult("No se pudo activar la cámara: " + err, "#8b0000");
+  }
+}
+
+async function stopScanner() {
+  if (scanner && scanning) {
+    try {
+      await scanner.stop();
+      await scanner.clear();
+    } catch (e) {}
+
+    scanning = false;
+    processing = false;
+    showResult("Cámara detenida.", "#333333");
+  }
+}
+
+function onScanSuccess(decodedText) {
+  if (processing) return;
+  processing = true;
+
+  showResult("QR detectado. Validando...", "#8b6500");
+
+  const staff = document.getElementById("staff").value.trim();
+  const pin = document.getElementById("pin").value.trim();
+
+  const token = decodedText.trim();
+
+  const callbackName = "gfcCallback_" + Date.now();
+
+  window[callbackName] = function(data) {
+    try {
+      displayValidation(data);
+    } finally {
+      delete window[callbackName];
+      processing = false;
+    }
+  };
+
+  const url = API_URL +
+    "?action=scan" +
+    "&token=" + encodeURIComponent(token) +
+    "&staff=" + encodeURIComponent(staff) +
+    "&pin=" + encodeURIComponent(pin) +
+    "&callback=" + encodeURIComponent(callbackName);
+
+  const script = document.createElement("script");
+  script.src = url;
+
+  script.onerror = function() {
+    showResult("Error de conexión con el sistema.", "#8b0000");
+    delete window[callbackName];
+    processing = false;
+    script.remove();
+  };
+
+  script.onload = function() {
+    script.remove();
+  };
+
+  document.body.appendChild(script);
+}
+
+function displayValidation(data) {
+  if (!data) {
+    showResult("Respuesta vacía del sistema.", "#8b0000");
+    return;
+  }
+
+  const text = typeof data === "string"
+    ? data
+    : JSON.stringify(data);
+
+  const lower = text.toLowerCase();
+
+  if (lower.includes("already") || lower.includes("usad") || lower.includes("duplic")) {
+    showResult("⚠️ ENTRADA YA UTILIZADA\n\n" + text, "#8b6500");
+  } else if (lower.includes("valid") || lower.includes("success") || lower.includes("aprob") || lower.includes("permit")) {
+    showResult("✅ VALIDACIÓN\n\n" + text, "#174c27");
+  } else {
+    showResult("RESULTADO\n\n" + text, "#333333");
+  }
+}
+</script>
+</body>
+</html>
