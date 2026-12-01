@@ -1,3 +1,4 @@
+
 <!DOCTYPE html>
 <html lang="es">
 <head>
@@ -46,10 +47,6 @@ button {
   cursor: pointer;
 }
 
-button:disabled {
-  opacity: 0.5;
-}
-
 #reader {
   width: 100%;
   margin-top: 15px;
@@ -65,18 +62,15 @@ button:disabled {
   white-space: pre-wrap;
 }
 
-#confirmBtn {
-  background: #16853a;
-  display: none;
+.confirm {
+  background: #16803d;
 }
 
-#cancelBtn {
+.cancel {
   background: #555;
-  display: none;
 }
 
-#nextBtn {
-  background: #e32636;
+.hidden {
   display: none;
 }
 
@@ -88,7 +82,6 @@ button:disabled {
 </head>
 
 <body>
-
 <div class="container">
 
 <h1>GFC4 CONTROL DE ACCESO</h1>
@@ -101,19 +94,21 @@ button:disabled {
 <button onclick="stopScanner()">DETENER CÁMARA</button>
 
 <div id="reader"></div>
-
 <div id="result"></div>
 
-<button id="confirmBtn" onclick="confirmTicket()">CONFIRMAR INGRESO</button>
-<button id="cancelBtn" onclick="cancelScan()">CANCELAR</button>
-<button id="nextBtn" onclick="resumeScanner()">ESCANEAR SIGUIENTE</button>
+<button id="confirmButton" class="confirm hidden" onclick="confirmEntry()">
+CONFIRMAR INGRESO
+</button>
+
+<button id="cancelButton" class="cancel hidden" onclick="cancelEntry()">
+CANCELAR
+</button>
 
 <p class="small">Sistema de validación de entradas GFC4</p>
 
 </div>
 
 <script>
-
 const API_URL = "https://script.google.com/macros/s/AKfycbzNUrEZ-V5DSUjc7M0twmvJhyYMdMzoq7ES0TuiGTy-Uw_y0vmZvgNK4TFvU4bYCHY/exec";
 
 let scanner = null;
@@ -127,14 +122,17 @@ function showResult(message, color) {
   box.style.background = color;
 }
 
-function showButtons(confirm, cancel, next) {
-  document.getElementById("confirmBtn").style.display = confirm ? "block" : "none";
-  document.getElementById("cancelBtn").style.display = cancel ? "block" : "none";
-  document.getElementById("nextBtn").style.display = next ? "block" : "none";
+function hideConfirmation() {
+  document.getElementById("confirmButton").classList.add("hidden");
+  document.getElementById("cancelButton").classList.add("hidden");
+}
+
+function showConfirmation() {
+  document.getElementById("confirmButton").classList.remove("hidden");
+  document.getElementById("cancelButton").classList.remove("hidden");
 }
 
 async function startScanner() {
-
   if (scanning) return;
 
   if (!document.getElementById("staff").value.trim()) {
@@ -155,7 +153,6 @@ async function startScanner() {
   scanner = new Html5Qrcode("reader");
 
   try {
-
     scanning = true;
 
     await scanner.start(
@@ -166,20 +163,15 @@ async function startScanner() {
     );
 
     showResult("Cámara activa. Escanea una entrada.", "#174c27");
-    showButtons(false, false, false);
 
   } catch (err) {
-
     scanning = false;
     showResult("No se pudo activar la cámara: " + err, "#8b0000");
-
   }
 }
 
 async function stopScanner() {
-
   if (scanner && scanning) {
-
     try {
       await scanner.stop();
       await scanner.clear();
@@ -188,125 +180,144 @@ async function stopScanner() {
     scanning = false;
     processing = false;
     pendingToken = null;
-
-    showButtons(false, false, false);
+    hideConfirmation();
     showResult("Cámara detenida.", "#333333");
-
   }
 }
 
 function onScanSuccess(decodedText) {
-
-  if (processing || pendingToken !== null) return;
+  if (processing) return;
 
   processing = true;
   pendingToken = decodedText.trim();
+  hideConfirmation();
 
-  try {
-    scanner.pause(true);
-  } catch (e) {}
+  showResult("QR detectado. Consultando estado...", "#8b6500");
 
-  showResult(
-    "QR DETECTADO\n\n" +
-    "Revisa antes de registrar el ingreso.\n\n" +
-    "¿Deseas confirmar esta entrada?",
-    "#8b6500"
-  );
+  const pin = document.getElementById("pin").value.trim();
 
-  showButtons(true, true, false);
+  jsonpRequest("check", {
+    token: pendingToken,
+    pin: pin
+  }, function(data) {
+
+    if (!data) {
+      showResult("Respuesta vacía del sistema.", "#8b0000");
+      processing = false;
+      pendingToken = null;
+      return;
+    }
+
+    if (data.result === "DUPLICADO") {
+      showResult(
+        "⛔ ENTRADA YA UTILIZADA\n\n" +
+        "Comprador: " + (data.buyer || "N/D") + "\n" +
+        "Orden: " + (data.order || "N/D") + "\n" +
+        "Tipo: " + (data.type || "N/D") + "\n\n" +
+        "Esta entrada ya fue registrada.",
+        "#8b0000"
+      );
+
+      pendingToken = null;
+      processing = false;
+      return;
+    }
+
+    if (data.result === "PENDIENTE") {
+      showResult(
+        "✅ ENTRADA VÁLIDA\n\n" +
+        "Comprador: " + (data.buyer || "N/D") + "\n" +
+        "Tipo: " + (data.type || "N/D") + "\n\n" +
+        "Revisa antes de registrar el ingreso.\n\n" +
+        "¿Deseas confirmar esta entrada?",
+        "#8b6500"
+      );
+
+      showConfirmation();
+      processing = false;
+      return;
+    }
+
+    showResult(
+      "⛔ " + (data.message || "QR no válido."),
+      "#8b0000"
+    );
+
+    pendingToken = null;
+    processing = false;
+  });
 }
 
-async function confirmTicket() {
-
+function confirmEntry() {
   if (!pendingToken) return;
+
+  processing = true;
+  hideConfirmation();
+
+  showResult("Registrando ingreso...", "#8b6500");
 
   const staff = document.getElementById("staff").value.trim();
   const pin = document.getElementById("pin").value.trim();
-  const token = pendingToken;
 
-  showButtons(false, false, false);
+  jsonpRequest("scan", {
+    token: pendingToken,
+    staff: staff,
+    pin: pin
+  }, function(data) {
 
-  showResult("Enviando validación...", "#8b6500");
+    displayValidation(data);
 
-  const callbackName = "gfcCallback_" + Date.now();
+    pendingToken = null;
+    processing = false;
+  });
+}
+
+function cancelEntry() {
+  pendingToken = null;
+  processing = false;
+  hideConfirmation();
+
+  showResult(
+    "Ingreso cancelado. Cámara activa, puedes escanear otra entrada.",
+    "#333333"
+  );
+}
+
+function jsonpRequest(action, params, callback) {
+  const callbackName = "gfcCallback_" + Date.now() + "_" + Math.floor(Math.random() * 10000);
 
   window[callbackName] = function(data) {
-
     try {
-
-      displayValidation(data);
-
+      callback(data);
     } finally {
-
       delete window[callbackName];
-      pendingToken = null;
-      processing = false;
-      showButtons(false, false, true);
-
+      script.remove();
     }
-
   };
 
   const url = API_URL +
-    "?action=scan" +
-    "&token=" + encodeURIComponent(token) +
-    "&staff=" + encodeURIComponent(staff) +
-    "&pin=" + encodeURIComponent(pin) +
-    "&callback=" + encodeURIComponent(callbackName);
+    "?action=" + encodeURIComponent(action) +
+    "&callback=" + encodeURIComponent(callbackName) +
+    Object.keys(params).map(function(key) {
+      return "&" + encodeURIComponent(key) + "=" + encodeURIComponent(params[key]);
+    }).join("");
 
   const script = document.createElement("script");
   script.src = url;
 
   script.onerror = function() {
-
     showResult("Error de conexión con el sistema.", "#8b0000");
-
     delete window[callbackName];
-    pendingToken = null;
     processing = false;
-
-    showButtons(false, false, true);
-    script.remove();
-
-  };
-
-  script.onload = function() {
+    pendingToken = null;
+    hideConfirmation();
     script.remove();
   };
 
   document.body.appendChild(script);
 }
 
-function cancelScan() {
-
-  pendingToken = null;
-  processing = false;
-
-  showButtons(false, false, false);
-  showResult("Escaneo cancelado. Puedes escanear otra entrada.", "#333333");
-
-  try {
-    scanner.resume();
-  } catch (e) {}
-
-}
-
-function resumeScanner() {
-
-  processing = false;
-  pendingToken = null;
-
-  showButtons(false, false, false);
-  showResult("Cámara activa. Escanea la siguiente entrada.", "#174c27");
-
-  try {
-    scanner.resume();
-  } catch (e) {}
-
-}
-
 function displayValidation(data) {
-
   if (!data) {
     showResult("Respuesta vacía del sistema.", "#8b0000");
     return;
@@ -314,7 +325,7 @@ function displayValidation(data) {
 
   const text = typeof data === "string"
     ? data
-    : JSON.stringify(data);
+    : JSON.stringify(data, null, 2);
 
   const lower = text.toLowerCase();
 
@@ -323,25 +334,22 @@ function displayValidation(data) {
     lower.includes("usad") ||
     lower.includes("duplic")
   ) {
-
-    showResult("⚠️ ENTRADA YA UTILIZADA\n\n" + text, "#8b6500");
+    showResult("⚠️ ENTRADA YA UTILIZADA\n\n" + text, "#8b0000");
 
   } else if (
     lower.includes("valid") ||
     lower.includes("success") ||
     lower.includes("aprob") ||
-    lower.includes("permit")
+    lower.includes("permit") ||
+    lower.includes("registr")
   ) {
-
-    showResult("✅ VALIDACIÓN\n\n" + text, "#174c27");
+    showResult("✅ INGRESO REGISTRADO\n\n" + text, "#174c27");
 
   } else {
-
     showResult("RESULTADO\n\n" + text, "#333333");
-
   }
 }
-
 </script>
+
 </body>
 </html>
